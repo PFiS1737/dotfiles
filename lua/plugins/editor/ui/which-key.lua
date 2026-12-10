@@ -9,6 +9,10 @@ return {
       spec = {
         { "<leader>z", group = "sundries" },
       },
+      plugins = {
+        -- don't proxy 'z='
+        spelling = { enabled = false },
+      },
       replace = {
         key = {},
         -- desc = {},
