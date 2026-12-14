@@ -24,6 +24,7 @@ vim.opt.rtp:prepend(lazypath)
 if vim.tbl_contains(vim.v.argv, "+Man!") then
   -- use neovim as the man pager
   vim.opt.fillchars = { eob = " " }
+  vim.opt.clipboard = "unnamedplus" -- Sync with system clipboard
   require("config.man")
 else
   require("config.lazy")
