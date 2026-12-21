@@ -1,6 +1,9 @@
 ---@type fun(client:vim.lsp.Client, buffer: number): fun()
 local create_cargo_features_picker
 
+---@type fun(client:vim.lsp.Client, buffer: number): fun()
+local create_cargo_targets_picker
+
 ---@module "lazy"
 ---@type LazySpec
 local M = {
@@ -52,6 +55,11 @@ local M = {
               create_cargo_features_picker(client, buffer),
               "Select Cargo Features (Rust)"
             )
+            map(
+              "<leader>c<c-t>",
+              create_cargo_targets_picker(client, buffer),
+              "Select Cargo Targets (Rust)"
+            )
           end,
         },
       })
@@ -66,53 +74,44 @@ local M = {
 
 function create_cargo_features_picker(client, buffer)
   return function()
+    local sc = vim
+      .system(
+        { "cargo", "metadata", "--no-deps", "--format-version", "1" },
+        { cwd = client.root_dir or LazyVim.root(), text = true }
+      )
+      :wait()
+
+    if sc.code ~= 0 then
+      vim.schedule(function()
+        vim.notify("'cargo metadata' failed", vim.log.levels.ERROR)
+      end)
+      return
+    end
+
+    local ok, data = pcall(vim.json.decode, sc.stdout)
+    if not ok or not data then
+      vim.schedule(function()
+        vim.notify("failed to parse cargo metadata", vim.log.levels.ERROR)
+      end)
+      return
+    end
+
     local buf_path = vim.api.nvim_buf_get_name(buffer)
 
     ---@type snacks.picker.finder.Item[]
     local features = {}
 
-    ---@type fun(sc: vim.SystemCompleted)
-    local function on_exit(sc)
-      if sc.code ~= 0 then
-        vim.schedule(function()
-          vim.notify("cargo metadata failed", vim.log.levels.ERROR)
-        end)
-        return
-      end
-
-      local ok, data = pcall(vim.json.decode, sc.stdout)
-      if not ok or not data then
-        vim.schedule(function()
-          vim.notify("failed to parse cargo metadata", vim.log.levels.ERROR)
-        end)
-        return
-      end
-
-      for _, pkg in ipairs(data.packages or {}) do
-        local pkg_dir = vim.fs.dirname(pkg.manifest_path) .. "/"
-        if buf_path:sub(1, #pkg_dir) == pkg_dir then
-          for feature_name, _ in pairs(pkg.features or {}) do
-            features[#features + 1] = {
-              text = feature_name,
-            }
-          end
-          break
+    for _, pkg in ipairs(data.packages or {}) do
+      local pkg_dir = vim.fs.dirname(pkg.manifest_path) .. "/"
+      if buf_path:sub(1, #pkg_dir) == pkg_dir then
+        for feature_name, _ in pairs(pkg.features or {}) do
+          features[#features + 1] = {
+            text = feature_name,
+          }
         end
+        break
       end
     end
-
-    vim
-      .system({
-        "cargo",
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-      }, {
-        cwd = client.root_dir or LazyVim.root(),
-        text = true,
-      }, on_exit)
-      :wait()
 
     local picker = Snacks.picker.pick({
       title = "Cargo Features",
@@ -162,7 +161,70 @@ function create_cargo_features_picker(client, buffer)
         picker.list:select(item)
       end
     end
+
     picker:show()
+  end
+end
+
+function create_cargo_targets_picker(client, buffer)
+  return function()
+    local sc = vim
+      .system(
+        { "rustup", "target", "list" },
+        { cwd = client.root_dir or LazyVim.root(), text = true }
+      )
+      :wait()
+
+    if sc.code ~= 0 then
+      vim.schedule(function()
+        vim.notify("'rustup target list' failed", vim.log.levels.ERROR)
+      end)
+      return
+    end
+
+    ---@type snacks.picker.finder.Item[]
+    local targets = {}
+
+    for line in sc.stdout:gmatch("[^\r\n]+") do
+      local target, status = line:match("^(%S+)%s*(.*)$")
+
+      if target then
+        targets[#targets + 1] = {
+          text = line,
+          target = target,
+          installed = status == "(installed)" and 1 or 0,
+        }
+      end
+    end
+
+    Snacks.picker
+      .pick({
+        title = "Cargo Target",
+        layout = { preset = "select" },
+        items = targets,
+        matcher = { sort_empty = true }, -- NOTE: must set to make sorting work
+        sort = { fields = { "installed:desc", "score:desc", "idx" } },
+        format = "text",
+        confirm = function(picker, item)
+          item = item or picker:current()
+          if not item then
+            return
+          end
+
+          require("rustaceanvim.lsp").set_config(
+            buffer,
+            { cargo = { target = item.target } }
+          )
+
+          vim.notify(
+            string.format("Selected Cargo target: %s", item.target),
+            vim.log.levels.INFO
+          )
+
+          picker:close()
+        end,
+      })
+      :show()
   end
 end
 
